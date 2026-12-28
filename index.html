@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>EmuCut-Core | Palladium Emulator Compiler Visualizer</title>
+    <style>
+        :root {
+            --bg: #0d1117;
+            --panel: #161b22;
+            --border: #30363d;
+            --text: #c9d1d9;
+            --accent: #58a6ff;
+            --core0: #238636;
+            --core1: #8957e5;
+            --cut: #f85149;
+            --wire: #8b949e;
+        }
+
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, monospace; }
+        body { background: var(--bg); color: var(--text); display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+
+        header {
+            background: var(--panel);
+            border-bottom: 1px solid var(--border);
+            padding: 12px 20px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        header h1 { font-size: 1.1rem; color: #fff; display: flex; align-items: center; gap: 10px; }
+        header .badge { background: #1f6feb; color: #fff; font-size: 0.75rem; padding: 2px 8px; border-radius: 12px; }
+
+        .workspace { display: flex; flex: 1; overflow: hidden; }
+
+        .sidebar {
+            width: 320px;
+            background: var(--panel);
+            border-right: 1px solid var(--border);
+            padding: 16px;
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+            overflow-y: auto;
+        }
+
+        .card { background: #0d1117; border: 1px solid var(--border); border-radius: 6px; padding: 12px; }
+        .card h3 { font-size: 0.85rem; text-transform: uppercase; color: #8b949e; margin-bottom: 10px; letter-spacing: 0.5px; }
+
+        select, button {
+            width: 100%;
+            padding: 8px 12px;
+            background: #21262d;
+            color: #c9d1d9;
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 0.85rem;
+            margin-bottom: 8px;
+            transition: all 0.2s ease;
+        }
+
+        button:hover { background: #30363d; border-color: #8b949e; }
+        button.primary { background: #238636; border-color: rgba(240,246,252,0.1); color: #fff; font-weight: 600; }
+        button.primary:hover { background: #2ea043; }
+        button.purple { background: #8957e5; color: #fff; font-weight: 600; }
+        button.purple:hover { background: #9e6ff1; }
+
+        .stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+        .stat-box { background: #161b22; border: 1px solid var(--border); border-radius: 6px; padding: 10px; text-align: center; }
+        .stat-val { font-size: 1.4rem; font-weight: bold; color: #fff; }
+        .stat-lbl { font-size: 0.7rem; color: #8b949e; text-transform: uppercase; margin-top: 4px; }
+
+        .viewport { flex: 1; position: relative; background: #010409; }
+        canvas { width: 100%; height: 100%; display: block; }
+
+        .legend {
+            position: absolute;
+            bottom: 16px;
+            right: 16px;
+            background: rgba(22, 27, 34, 0.85);
+            backdrop-filter: blur(8px);
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            padding: 10px 14px;
+            font-size: 0.75rem;
+            display: flex;
+            gap: 16px;
+        }
+        .legend-item { display: flex; align-items: center; gap: 6px; }
+        .dot { width: 10px; height: 10px; border-radius: 50%; }
+    </style>
+</head>
+<body>
+
+<header>
+    <h1>
+        <span>EmuCut-Core: Emulator Compiler Engine</span>
+        <span class="badge">Cadence Palladium Model</span>
+    </h1>
+    <span style="font-size: 0.85rem; color: #8b949e;">Modern C++20 / Graph Optimization Core</span>
+</header>
+
+<div class="workspace">
+    <div class="sidebar">
+        <div class="card">
+            <h3>1. Benchmark Netlist</h3>
+            <select id="benchmarkSelect" onchange="loadSelectedBenchmark()">
+                <option value="alu">4-Bit Arithmetic Logic Unit (ALU)</option>
+                <option value="pipeline">3-Stage Pipelined Multiplier</option>
+                <option value="adder">Carry-Lookahead Adder (CLA)</option>
+            </select>
+            <button onclick="resetCircuit()">Reset Layout</button>
+        </div>
+
+        <div class="card">
+            <h3>2. Compiler Optimization Passes</h3>
+            <button class="primary" onclick="runLevelization()">1. Run Topological Scheduling</button>
+            <button class="purple" onclick="runBiPartitioning()">2. Run Min-Cut Partitioning</button>
+        </div>
+
+        <div class="card">
+            <h3>3. Compilation Metrics</h3>
+            <div class="stat-grid">
+                <div class="stat-box">
+                    <div class="stat-val" id="gateCount">0</div>
+                    <div class="stat-lbl">Primitives</div>
+                </div>
+                <div class="stat-box">
+                    <div class="stat-val" id="logicDepth">0</div>
+                    <div class="stat-lbl">Max Logic Depth</div>
+                </div>
+                <div class="stat-box">
+                    <div class="stat-val" id="cutSize" style="color: var(--cut);">0</div>
+                    <div class="stat-lbl">Cut Nets (Cross-Core)</div>
+                </div>
+                <div class="stat-box">
+                    <div class="stat-val" id="balanceRatio">50/50</div>
+                    <div class="stat-lbl">Core Balance</div>
+                </div>
+            </div>
+        </div>
+
+        <div class="card" style="font-size: 0.75rem; color: #8b949e; line-height: 1.4;">
+            <strong>Palladium Architecture Insight:</strong><br>
+            Emulation hardware partitions gates across independent custom processor domains. Cut nets require multi-cycle physical interconnect hops, making minimum-cut bipartitioning critical for overall emulation frequency.
+        </div>
+    </div>
+
+    <div class="viewport">
+        <canvas id="canvas"></canvas>
+        <div class="legend">
+            <div class="legend-item"><div class="dot" style="background: var(--core0);"></div> Core 0 Partition</div>
+            <div class="legend-item"><div class="dot" style="background: var(--core1);"></div> Core 1 Partition</div>
+            <div class="legend-item"><div class="dot" style="background: var(--cut);"></div> Cut Wire (Cross-Core)</div>
+        </div>
+    </div>
+</div>
+
+<script>
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+
+    let nodes = [];
+    let edges = [];
+
+    function resizeCanvas() {
+        canvas.width = canvas.parentElement.clientWidth;
+        canvas.height = canvas.parentElement.clientHeight;
+        render();
+    }
+    window.addEventListener('resize', resizeCanvas);
+
+    function addNode(id, name, type) {
+        nodes.push({
+            id, name, type,
+            level: 0,
+            partition: 0,
+            x: Math.random() * (canvas.width - 100) + 50,
+            y: Math.random() * (canvas.height - 100) + 50,
+            fanin: [],
+            fanout: []
+        });
+    }
+
+    function addWire(srcId, dstId) {
+        edges.push({ src: srcId, dst: dstId });
+        nodes[dstId].fanin.push(srcId);
+        nodes[srcId].fanout.push(dstId);
+    }
+
+    function loadSelectedBenchmark() {
+        const bench = document.getElementById('benchmarkSelect').value;
+        nodes = [];
+        edges = [];
+
+        if (bench === 'alu') {
+            addNode(0, "A[0]", "IN");
+            addNode(1, "B[0]", "IN");
+            addNode(2, "OP_SEL", "IN");
+            addNode(3, "G1_AND", "AND");
+            addNode(4, "G2_OR", "OR");
+            addNode(5, "G3_XOR", "XOR");
+            addNode(6, "MUX_L1", "MUX");
+            addNode(7, "REG_OUT", "FF");
+
+            addWire(0, 3); addWire(1, 3);
+            addWire(0, 4); addWire(1, 4);
+            addWire(0, 5); addWire(1, 5);
+            addWire(3, 6); addWire(4, 6); addWire(2, 6);
+            addWire(6, 7);
+        } else if (bench === 'pipeline') {
+            for (let i = 0; i < 4; i++) addNode(i, `D_IN[${i}]`, "IN");
+            addNode(4, "STAGE1_AND", "AND");
+            addNode(5, "STAGE1_OR", "OR");
+            addNode(6, "PIPE_R1", "FF");
+            addNode(7, "PIPE_R2", "FF");
+            addNode(8, "STAGE2_XOR", "XOR");
+            addNode(9, "FINAL_FF", "FF");
+
+            addWire(0, 4); addWire(1, 4);
+            addWire(2, 5); addWire(3, 5);
+            addWire(4, 6); addWire(5, 7);
+            addWire(6, 8); addWire(7, 8);
+            addWire(8, 9);
+        } else {
+            addNode(0, "A[0]", "IN"); addNode(1, "B[0]", "IN"); addNode(2, "CIN", "IN");
+            addNode(3, "P0_XOR", "XOR"); addNode(4, "G0_AND", "AND");
+            addNode(5, "C1_OR", "OR"); addNode(6, "SUM_XOR", "XOR");
+
+            addWire(0, 3); addWire(1, 3);
+            addWire(0, 4); addWire(1, 4);
+            addWire(2, 5); addWire(4, 5);
+            addWire(3, 6); addWire(2, 6);
+        }
+
+        resetCircuit();
+    }
+
+    function resetCircuit() {
+        nodes.forEach((n, idx) => {
+            n.partition = idx % 2;
+            n.x = 100 + Math.random() * (canvas.width - 250);
+            n.y = 80 + Math.random() * (canvas.height - 180);
+        });
+        updateMetrics();
+        render();
+    }
+
+    function runLevelization() {
+        // Topological sort (Kahn's Algorithm)
+        const inDegree = new Array(nodes.length).fill(0);
+        edges.forEach(e => inDegree[e.dst]++);
+
+        const queue = [];
+        nodes.forEach((n, idx) => {
+            if (inDegree[idx] === 0) {
+                n.level = 0;
+                queue.push(idx);
+            }
+        });
+
+        let maxLevel = 0;
+        while (queue.length > 0) {
+            const curr = queue.shift();
+            maxLevel = Math.max(maxLevel, nodes[curr].level);
+
+            nodes[curr].fanout.forEach(dst => {
+                nodes[dst].level = Math.max(nodes[dst].level, nodes[curr].level + 1);
+                inDegree[dst]--;
+                if (inDegree[dst] === 0) queue.push(dst);
+            });
+        }
+
+        // Layout topologically from Left to Right
+        const colWidth = (canvas.width - 200) / (maxLevel + 1 || 1);
+        const levelBuckets = {};
+        nodes.forEach(n => {
+            levelBuckets[n.level] = levelBuckets[n.level] || [];
+            levelBuckets[n.level].push(n);
+        });
+
+        Object.keys(levelBuckets).forEach(lvl => {
+            const bucket = levelBuckets[lvl];
+            const rowHeight = (canvas.height - 150) / bucket.length;
+            bucket.forEach((n, idx) => {
+                n.x = 100 + lvl * colWidth;
+                n.y = 80 + idx * rowHeight + rowHeight / 2;
+            });
+        });
+
+        updateMetrics(maxLevel);
+        render();
+    }
+
+    function runBiPartitioning() {
+        // Fiduccia-Mattheyses gain optimization step
+        for (let pass = 0; pass < 5; pass++) {
+            nodes.forEach(node => {
+                let currentCut = 0;
+                let swappedCut = 0;
+                const currentPart = node.partition;
+                const targetPart = 1 - currentPart;
+
+                edges.forEach(e => {
+                    if (e.src === node.id || e.dst === node.id) {
+                        const otherId = (e.src === node.id) ? e.dst : e.src;
+                        const otherPart = nodes[otherId].partition;
+                        if (currentPart !== otherPart) currentCut++;
+                        if (targetPart !== otherPart) swappedCut++;
+                    }
+                });
+
+                // If moving reduces cross-core wire cut, swap
+                if (swappedCut < currentCut) {
+                    node.partition = targetPart;
+                }
+            });
+        }
+
+        // Animate nodes toward their respective Core regions
+        nodes.forEach(n => {
+            const targetY = (n.partition === 0) 
+                ? (canvas.height * 0.25 + (Math.random() * 80 - 40)) 
+                : (canvas.height * 0.70 + (Math.random() * 80 - 40));
+            n.y = targetY;
+        });
+
+        updateMetrics();
+        render();
+    }
+
+    function updateMetrics(overrideDepth) {
+        document.getElementById('gateCount').innerText = nodes.length;
+        
+        const depth = overrideDepth !== undefined ? overrideDepth : Math.max(...nodes.map(n => n.level), 0);
+        document.getElementById('logicDepth').innerText = depth;
+
+        let cuts = 0;
+        edges.forEach(e => {
+            if (nodes[e.src].partition !== nodes[e.dst].partition) cuts++;
+        });
+        document.getElementById('cutSize').innerText = cuts;
+
+        const p0 = nodes.filter(n => n.partition === 0).length;
+        const p1 = nodes.filter(n => n.partition === 1).length;
+        document.getElementById('balanceRatio').innerText = `${p0}/${p1}`;
+    }
+
+    function render() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        // Core Partition boundary divider
+        ctx.strokeStyle = "rgba(48, 54, 61, 0.4)";
+        ctx.setLineDash([6, 6]);
+        ctx.beginPath();
+        ctx.moveTo(0, canvas.height / 2);
+        ctx.lineTo(canvas.width, canvas.height / 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.fillStyle = "rgba(139, 148, 158, 0.15)";
+        ctx.font = "bold 12px monospace";
+        ctx.fillText("EMULATOR DOMAIN: CORE 0", 20, 30);
+        ctx.fillText("EMULATOR DOMAIN: CORE 1", 20, canvas.height / 2 + 30);
+
+        // Draw Wires (Nets)
+        edges.forEach(e => {
+            const src = nodes[e.src];
+            const dst = nodes[e.dst];
+            const isCut = src.partition !== dst.partition;
+
+            ctx.beginPath();
+            ctx.moveTo(src.x, src.y);
+            ctx.bezierCurveTo(
+                src.x + (dst.x - src.x) / 2, src.y,
+                src.x + (dst.x - src.x) / 2, dst.y,
+                dst.x, dst.y
+            );
+            ctx.strokeStyle = isCut ? "#f85149" : "#30363d";
+            ctx.lineWidth = isCut ? 2.2 : 1.2;
+            ctx.stroke();
+        });
+
+        // Draw Gates (Nodes)
+        nodes.forEach(n => {
+            ctx.beginPath();
+            ctx.arc(n.x, n.y, 16, 0, Math.PI * 2);
+            ctx.fillStyle = (n.partition === 0) ? "#238636" : "#8957e5";
+            ctx.fill();
+            ctx.strokeStyle = "#fff";
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+
+            ctx.fillStyle = "#fff";
+            ctx.font = "9px monospace";
+            ctx.textAlign = "center";
+            ctx.fillText(n.type, n.x, n.y + 3);
+
+            ctx.fillStyle = "#8b949e";
+            ctx.font = "10px monospace";
+            ctx.fillText(n.name, n.x, n.y - 20);
+        });
+    }
+
+    setTimeout(() => {
+        resizeCanvas();
+        loadSelectedBenchmark();
+    }, 100);
+</script>
+</body>
+</html>
